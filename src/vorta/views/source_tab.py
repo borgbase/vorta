@@ -58,9 +58,12 @@ class SourceTab(BaseTab, SourceBase, SourceUI):
         # Shortcuts
         shortcut_copy = QShortcut(QtGui.QKeySequence.StandardKey.Copy, self.sourceFilesWidget)
         shortcut_copy.activated.connect(self.source_copy)
-        shortcut_delete = QShortcut(QtGui.QKeySequence.StandardKey.Delete, self.sourceFilesWidget)
+        shortcut_delete = QShortcut(self.sourceFilesWidget)
+        # Not StandardKey.Delete: on macOS it also binds Meta+D (Ctrl+D).
+        delete_keys = [QtGui.QKeySequence(Qt.Key.Key_Delete)]
         if sys.platform == 'darwin':
-            shortcut_delete.setKeys([*shortcut_delete.keys(), QtGui.QKeySequence(Qt.Key.Key_Backspace)])
+            delete_keys.append(QtGui.QKeySequence(Qt.Key.Key_Backspace))
+        shortcut_delete.setKeys(delete_keys)
         shortcut_delete.setContext(Qt.ShortcutContext.WidgetShortcut)
         shortcut_delete.activated.connect(self.source_remove)
 

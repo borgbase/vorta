@@ -112,9 +112,12 @@ class MainWindow(MainWindowBase, MainWindowUI):
         self.profileRenameButton.clicked.connect(self.profile_rename_action)
         self.profileExportButton.clicked.connect(self.profile_export_action)
         self.profileDeleteButton.clicked.connect(self.profile_delete_action)
-        shortcut_delete = QShortcut(QKeySequence.StandardKey.Delete, self.profileSelector)
+        shortcut_delete = QShortcut(self.profileSelector)
+        # Not StandardKey.Delete: on macOS it also binds Meta+D (Ctrl+D).
+        delete_keys = [QKeySequence(Qt.Key.Key_Delete)]
         if sys.platform == 'darwin':
-            shortcut_delete.setKeys([*shortcut_delete.keys(), QKeySequence(Qt.Key.Key_Backspace)])
+            delete_keys.append(QKeySequence(Qt.Key.Key_Backspace))
+        shortcut_delete.setKeys(delete_keys)
         shortcut_delete.setContext(Qt.ShortcutContext.WidgetShortcut)
         shortcut_delete.activated.connect(self.profile_delete_action)
         self.profileAddButton.addAction(self.tr("Create new profile"), self.profile_add_action)
