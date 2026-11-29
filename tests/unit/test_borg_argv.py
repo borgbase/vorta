@@ -2,6 +2,7 @@
 
 import os
 import re
+import shlex
 
 import pytest
 from PyQt6 import QtCore
@@ -416,7 +417,9 @@ def test_break_lock_finished_signals(returncode, text, qapp, mocker, profile):
     'ssh_key,expected',
     [
         (None, 'ssh'),
+        ('', 'ssh'),
         ('id_ed25519', f"ssh -i {os.path.expanduser('~/.ssh/id_ed25519')} -o IdentitiesOnly=yes"),
+        ('my key', f"ssh -i {shlex.quote(os.path.expanduser('~/.ssh/my key'))} -o IdentitiesOnly=yes"),
     ],
 )
 def test_selected_ssh_key_is_the_only_identity(ssh_key, expected, qapp, profile):
