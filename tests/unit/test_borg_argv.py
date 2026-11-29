@@ -2,6 +2,7 @@
 
 import os
 import re
+import shlex
 
 import pytest
 from PyQt6 import QtCore
@@ -410,6 +411,23 @@ def test_break_lock_finished_signals(returncode, text, qapp, mocker, profile):
     assert [name for name, _ in emitted] == ['finished', 'progress', 'result']
     assert emitted[0][1] == result and emitted[2][1] == result
     assert text in emitted[1][1]
+
+
+@pytest.mark.parametrize(
+    'ssh_key,expected',
+    [
+        (None, 'ssh'),
+        ('', 'ssh'),
+        ('id_ed25519', f"ssh -i {os.path.expanduser('~/.ssh/id_ed25519')} -o IdentitiesOnly=yes"),
+        ('my key', f"ssh -i {shlex.quote(os.path.expanduser('~/.ssh/my key'))} -o IdentitiesOnly=yes"),
+    ],
+)
+def test_selected_ssh_key_is_the_only_identity(ssh_key, expected, qapp, profile):
+    """With a key selected, SSH must not also offer the agent's keys (#2331)."""
+    profile.ssh_key = ssh_key
+    params = BorgListRepoJob.prepare(profile)
+    job = BorgListRepoJob(params['cmd'], params)
+    assert job.env['BORG_RSH'] == expected
 
 
 V2_MP = '/mnt/point'
