@@ -4,6 +4,7 @@ import threading
 
 import pytest
 from PyQt6 import QtCore
+from PyQt6.QtGui import QKeySequence, QShortcut
 from PyQt6.QtWidgets import QLineEdit, QMessageBox
 from test_constants import TEST_SOURCE_DIR, TEST_TEMP_DIR
 
@@ -192,6 +193,15 @@ def test_delete_shortcuts_leave_text_editing_alone(qapp, qtbot, mocker, source_e
     assert BackupProfileModel.select().count() == 2
     question.assert_not_called()
     editor.deleteLater()
+
+
+def test_delete_shortcuts_skip_ctrl_d(qapp, source_env):
+    main, tab = source_env
+    ctrl_d = QKeySequence(QtCore.Qt.KeyboardModifier.MetaModifier | QtCore.Qt.Key.Key_D)
+    for widget in (main.profileSelector, tab.sourceFilesWidget):
+        keys = [k for s in widget.findChildren(QShortcut) for k in s.keys()]
+        assert QKeySequence(QtCore.Qt.Key.Key_Delete) in keys
+        assert ctrl_d not in keys
 
 
 def test_path_info_thread_kept_until_finished(qapp, qtbot, mocker, source_env):
