@@ -464,6 +464,33 @@ def test_archive_diff_json_parser(line, expected):
     assert item.data == DiffData(*expected[1:])
 
 
+@pytest.mark.parametrize('change_type', ['ctime', 'mtime'])
+def test_archive_diff_json_parser_borg2_timestamps(change_type: str) -> None:
+    """Parse Borg 2 timestamps without requiring the Borg 1 field names."""
+    old_time = '2023-03-03T23:40:17.073948+00:00'
+    new_time = '2023-04-01T17:23:14.104630+00:00'
+    model = DiffTree()
+    model.setMode(model.DisplayMode.FLAT)
+
+    parse_diff_json(
+        [{'path': 'home/user/document', 'changes': [{'type': change_type, 'item1': old_time, 'item2': new_time}]}],
+        model,
+    )
+
+    assert model.rowCount() == 1
+    item = model.index(0, 0).internalPointer()
+    expected_times = tuple(QDateTime.fromString(value, Qt.DateFormat.ISODateWithMs) for value in (old_time, new_time))
+    assert all(value.isValid() for value in expected_times)
+    assert item.path == PurePath('home/user/document').parts
+    assert item.data == DiffData(
+        file_type=FileType.FILE,
+        change_type=ChangeType.MODIFIED,
+        changed_size=0,
+        size=0,
+        **{f'{change_type}_change': expected_times},
+    )
+
+
 @pytest.mark.parametrize(
     "selection, expected_mode, expected_bCollapseAllEnabled",
     [
