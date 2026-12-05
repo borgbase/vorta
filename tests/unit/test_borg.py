@@ -1,3 +1,5 @@
+import json
+import logging
 import os
 import traceback
 
@@ -10,6 +12,7 @@ from vorta.borg.borg_job import BorgJob, summarize_traceback
 from vorta.borg.compact import BorgCompactJob
 from vorta.borg.delete import BorgDeleteJob
 from vorta.borg.prune import BorgPruneJob
+from vorta.scheduler.execution import worst_error
 from vorta.store.models import BackupProfileModel, RepoModel, db_lock
 
 
@@ -155,3 +158,43 @@ def test_borg_job_shows_exception_instead_of_traceback(qapp, qtbot, mocker, borg
     assert not any('Traceback' in text for text in log_texts)
     assert log_texts[-1].endswith(f'ERROR: {exception_line}')
     assert blocker.args[0]['errors'][-1][1] == exception_line
+
+
+@pytest.mark.parametrize('msgid', ['ConnectionClosed', 'ConnectionClosedWithHint', 'Repository.DoesNotExist'])
+@pytest.mark.parametrize(
+    'warning',
+    [
+        'Remote: Bad owner or permissions on /home/user/.ssh/config',
+        'Remote: Bad owner or permissions on /home/user/.ssh/conf.d/backup',
+        'Remote: Warning: Permanently added host to the list of known hosts.',
+        None,
+    ],
+)
+def test_borg_job_shows_ssh_permission_error(qapp, qtbot, mocker, tmp_path, msgid, warning):
+    error = (
+        'Repository does not exist.'
+        if msgid == 'Repository.DoesNotExist'
+        else 'Connection closed by remote host. Is borg working on the server?'
+    )
+    messages = []
+    if warning:
+        messages.append({'type': 'log_message', 'levelname': 'WARNING', 'message': warning})
+    messages.append({'type': 'log_message', 'levelname': 'ERROR', 'message': error, 'msgid': msgid})
+    (tmp_path / 'stdout').write_text('')
+    (tmp_path / 'stderr').write_text(''.join(json.dumps(message) + '\n' for message in messages))
+
+    params = BorgPruneJob.prepare(BackupProfileModel.get())
+    job = BorgJob(params['cmd'], params)
+    with (tmp_path / 'stdout').open() as stdout, (tmp_path / 'stderr').open() as stderr:
+        process = mocker.MagicMock(stdout=stdout, stderr=stderr, returncode=2)
+        mocker.patch.object(vorta.borg.borg_job, 'Popen', return_value=process)
+        with qtbot.waitSignal(job.result, **pytest._wait_defaults) as result:
+            job.run()
+
+    expected = error
+    if msgid.startswith('ConnectionClosed') and warning and 'Bad owner or permissions' in warning:
+        expected = warning
+    assert result.args[0]['returncode'] == 2
+    assert result.args[0]['errors'][-1] == (logging.ERROR, expected)
+    assert worst_error(result.args[0]['errors']) == expected
+    assert qapp.main_window.logText.text() == f'[{params["profile_name"]}] ERROR: {expected}'

@@ -446,6 +446,12 @@ class BorgJob(JobInterface):
 
                         if parsed['type'] == 'log_message':
                             message = summarize_traceback(parsed['message'])
+                            if parsed.get('msgid') in ('ConnectionClosed', 'ConnectionClosedWithHint'):
+                                # Borg logs SSH config permission errors as warnings before this generic error.
+                                for _, previous_message in reversed(error_messages):
+                                    if previous_message.startswith('Remote: Bad owner or permissions on '):
+                                        message = previous_message
+                                        break
                             context = {
                                 'msgid': parsed.get('msgid'),
                                 'message': parsed.get('message', ''),
