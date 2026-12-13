@@ -14,6 +14,7 @@ from vorta.store.models import BackupProfileModel
 def keyring(mocker):
     keyring = MagicMock(is_system=False, is_unlocked=False)
     keyring.get_password.return_value = None
+    keyring.get_password_with_fallback = VortaKeyring.get_password_with_fallback.__get__(keyring)
     mocker.patch.object(VortaKeyring, 'get_keyring', return_value=keyring)
     return keyring
 
