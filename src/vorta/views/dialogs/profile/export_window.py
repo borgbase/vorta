@@ -33,7 +33,7 @@ class ExportWindow(ExportWindowBase, ExportWindowUI):
 
         self.keyring = VortaKeyring.get_keyring()
         profile = self.profile
-        if profile.repo is None or self.keyring.get_password('vorta-repo', profile.repo.url) is None:
+        if profile.repo is None or self.keyring.get_password_with_fallback('vorta-repo', profile.repo.url) is None:
             self.storePassword.setCheckState(Qt.CheckState(False))
             self.storePassword.setDisabled(True)
             self.storePassword.setToolTip(self.tr('Disclose your borg passphrase (No passphrase set)'))

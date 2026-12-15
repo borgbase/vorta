@@ -14,6 +14,7 @@ from vorta.store.models import BackupProfileModel
 def keyring(mocker):
     keyring = MagicMock(is_system=False, is_unlocked=False)
     keyring.get_password.return_value = None
+    keyring.get_password_with_fallback = VortaKeyring.get_password_with_fallback.__get__(keyring)
     mocker.patch.object(VortaKeyring, 'get_keyring', return_value=keyring)
     return keyring
 
@@ -123,3 +124,25 @@ def test_info_repo_empty_passphrase_kwallet_closed(mocker):
     writes = [args for method, args in calls if method == 'writePassword']
     assert [args[0] for args in writes] == [7]
     assert [method for method, _ in calls].count('open') == 1
+
+
+def test_prepare_falls_back_to_db_for_system_keyring(keyring, mocker):
+    keyring.is_system = True
+    keyring.try_unlock.return_value = True
+    keyring.get_password.return_value = None
+    mocker.patch('vorta.keyring.db.VortaDBKeyring.get_password', return_value='dbpw')
+
+    ret = BorgPruneJob.prepare(profile_with_encryption('repokey-blake2'))
+
+    assert ret['password'] == 'dbpw'
+
+
+def test_prepare_no_db_fallback_for_non_system_keyring(keyring, mocker):
+    keyring.is_system = False
+    keyring.try_unlock.return_value = True
+    keyring.get_password.return_value = None
+    mocker.patch('vorta.keyring.db.VortaDBKeyring.get_password', return_value='dbpw')
+
+    ret = BorgPruneJob.prepare(profile_with_encryption('repokey-blake2'))
+
+    assert ret['password'] is None
