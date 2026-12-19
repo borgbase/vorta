@@ -16,6 +16,9 @@ from .borg_job import BorgJob
 
 
 class BorgCreateJob(BorgJob):
+    emits_backup_finished = True
+    should_inhibit = True
+
     def process_result(self, result):
         if result['returncode'] in [0, 1] and 'archive' in result['data']:
             new_archive, created = ArchiveModel.get_or_create(
@@ -60,8 +63,8 @@ class BorgCreateJob(BorgJob):
 
     def finished_event(self, result):
         self.pre_post_backup_cmd(self.params, cmd='post_backup_cmd', returncode=result['returncode'])
-        self.app.backup_finished_event.emit(result)
-        self.result.emit(result)
+        self._emit_backup_finished(result)
+        self._emit_result(result)
 
     @classmethod
     def pre_post_backup_cmd(cls, params, cmd='pre_backup_cmd', returncode=0):
@@ -167,17 +170,9 @@ class BorgCreateJob(BorgJob):
         ]
         cmd += extra_cmd_options
 
-        # Function to extend command with exclude-if-present patterns
-        if profile.exclude_if_present is not None:
-            patterns = []
-            for f in profile.exclude_if_present.split('\n'):
-                f = f.strip()
-                if f.startswith('[x]'):
-                    patterns.append(f[3:].strip())  # Remove the '[x]' prefix
-
-            for pattern in patterns:
-                if pattern.strip():
-                    cmd.extend(['--exclude-if-present', pattern])
+        for pattern, enabled in profile.get_exclude_if_present_patterns():
+            if enabled:
+                cmd.extend(['--exclude-if-present', pattern])
 
         # Add excludes
         # Partly inspired by borgmatic/borgmatic/borg/create.py
@@ -194,19 +189,10 @@ class BorgCreateJob(BorgJob):
             cmd.extend(['--exclude-from', pattern_file.name])
             ret['cleanup_files'].append(pattern_file)
 
-        # Currently not in use, but may be added back to the UI later.
-        # if profile.exclude_if_present is not None:
-        #     for f in profile.exclude_if_present.split('\n'):
-        #         if f.strip():
-        #             cmd.extend(['--exclude-if-present', f.strip()])
-
         # Add repo url and source dirs.
         new_archive_name = format_archive_name(profile, profile.new_archive_name)
 
-        if borg_compat.check('V2'):
-            cmd += ["-r", profile.repo.url, new_archive_name]
-        else:
-            cmd.append(f"{profile.repo.url}::{new_archive_name}")
+        cmd += borg_compat.repo_args(profile.repo.url, new_archive_name)
 
         for f in SourceFileModel.select().where(SourceFileModel.profile == profile.id):
             cmd.append(f.dir)

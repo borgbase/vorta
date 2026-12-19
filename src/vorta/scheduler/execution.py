@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING, Any
 
 from packaging import version
 
+from vorta.borg.borg_job import BorgJob
 from vorta.borg.check import BorgCheckJob
 from vorta.borg.compact import BorgCompactJob
 from vorta.borg.create import BorgCreateJob
@@ -21,6 +22,17 @@ if TYPE_CHECKING:
     from vorta.scheduler import VortaScheduler
 
 logger = logging.getLogger(__name__)
+
+#: Borg exits with 1 on warnings, which still counts as a completed run.
+SUCCESS_RETURNCODES = (0, 1)
+#: Except for `borg check`, which exits with 1 when it finds repository inconsistencies.
+CHECK_SUCCESS_RETURNCODES = (0,)
+
+
+def run_succeeded(subcommand: str | None, returncode: int) -> bool:
+    if subcommand == 'check':
+        return returncode in CHECK_SUCCESS_RETURNCODES
+    return returncode in SUCCESS_RETURNCODES
 
 
 def worst_error(errors: list[tuple[int, str]] | None) -> str | None:
@@ -41,12 +53,25 @@ class SchedulerExecution:
         #: profiles being submitted, so a timer tick cannot submit one twice
         self._submitting: set[int] = set()
 
+        #: post-backup jobs still running per profile, and whether one of them failed
+        self._post_backup_pending: dict[int, int] = {}
+        self._post_backup_failed: dict[int, bool] = {}
+
+    def tr(self, *args: Any, **kwargs: Any) -> str:
+        return translate(self.__class__.__name__, *args, **kwargs)
+
     def create_backup(self, profile_id: int, trigger: str) -> None:
         notifier = VortaNotifications.pick()
         profile = BackupProfileModel.get_or_none(id=profile_id)
 
         if profile is None:
             logger.info('Profile not found. Maybe deleted?')
+            return
+
+        if profile.repo is None:
+            logger.info('Not starting backup for profile %s because of unset repo.', profile_id)
+            self.scheduler.remove_job(profile_id)
+            self.scheduler.schedule_changed.emit()
             return
 
         if profile_id in self._submitting:
@@ -64,8 +89,8 @@ class SchedulerExecution:
         try:
             logger.info('Starting background backup for %s', profile.name)
             notifier.deliver(
-                self.scheduler.tr('Vorta Backup'),
-                self.scheduler.tr('Starting background backup for %s.') % profile.name,
+                self.tr('Vorta Backup'),
+                self.tr('Starting background backup for %s.') % profile.name,
                 level='info',
             )
             msg = BorgCreateJob.prepare(profile)
@@ -87,7 +112,7 @@ class SchedulerExecution:
                     logger.error('Conditions for backup not met. Aborting.')
                     logger.error(msg['message'])
                     notifier.deliver(
-                        self.scheduler.tr('Vorta Backup'),
+                        self.tr('Vorta Backup'),
                         translate('messages', msg['message']),
                         level='error',
                     )
@@ -104,7 +129,7 @@ class SchedulerExecution:
         notifier = VortaNotifications.pick()
         profile_name = result['params']['profile_name']
         profile_id = result['params']['profile'].id
-        succeeded = result['returncode'] in [0, 1]
+        succeeded = result['returncode'] in SUCCESS_RETURNCODES
 
         record_id = result['params'].get('job_record_id')
         if record_id is not None:
@@ -114,8 +139,8 @@ class SchedulerExecution:
 
         if succeeded:
             notifier.deliver(
-                self.scheduler.tr('Vorta Backup'),
-                self.scheduler.tr('Backup successful for %s.') % profile_name,
+                self.tr('Vorta Backup'),
+                self.tr('Backup successful for %s.') % profile_name,
                 level='info',
             )
             logger.info('Backup creation successful.')
@@ -125,8 +150,8 @@ class SchedulerExecution:
             self.scheduler.post_backup_tasks(profile_id)
         else:
             notifier.deliver(
-                self.scheduler.tr('Vorta Backup'),
-                self.scheduler.tr('Error during backup creation for %s.') % profile_name,
+                self.tr('Vorta Backup'),
+                self.tr('Error during backup creation for %s.') % profile_name,
                 level='error',
             )
             logger.error('Error during backup creation.')
@@ -146,25 +171,25 @@ class SchedulerExecution:
             logger.info('Profile not found. Maybe deleted?')
             return
 
-        notifier = VortaNotifications.pick()
         logger.info('Doing post-backup jobs for %s', profile.name)
+        jobs: list[BorgJob] = []
         if profile.prune_on:
             msg = BorgPruneJob.prepare(profile)
             if msg['ok']:
-                job = BorgPruneJob(msg['cmd'], msg, profile.repo.id)
-                self.scheduler.app.jobs_manager.add_job(job)
+                jobs.append(BorgPruneJob(msg['cmd'], msg, profile.repo.id))
 
                 # Refresh archives
                 msg = BorgListRepoJob.prepare(profile)
                 if msg['ok']:
-                    job = BorgListRepoJob(msg['cmd'], msg, profile.repo.id)
-                    self.scheduler.app.jobs_manager.add_job(job)
+                    jobs.append(BorgListRepoJob(msg['cmd'], msg, profile.repo.id))
 
+        # Only successful runs count, so a failed or interrupted check or compaction is retried after the next backup.
         validation_cutoff = dt.now() - timedelta(days=7 * profile.validation_weeks)
         recent_validations = (
             EventLogModel.select()
             .where(
                 (EventLogModel.subcommand == 'check')
+                & (EventLogModel.returncode.in_(CHECK_SUCCESS_RETURNCODES))
                 & (EventLogModel.start_time > validation_cutoff)
                 & (EventLogModel.repo_url == profile.repo.url)
             )
@@ -173,14 +198,15 @@ class SchedulerExecution:
         if profile.validation_on and recent_validations == 0:
             msg = BorgCheckJob.prepare(profile)
             if msg['ok']:
-                job = BorgCheckJob(msg['cmd'], msg, profile.repo.id)
-                self.scheduler.app.jobs_manager.add_job(job)
+                jobs.append(BorgCheckJob(msg['cmd'], msg, profile.repo.id))
 
         compaction_cutoff = dt.now() - timedelta(days=7 * profile.compaction_weeks)
         recent_compactions = (
             EventLogModel.select()
             .where(
-                (EventLogModel.subcommand == '--info')
+                # Compactions were logged as '--info' before #2607; drop it once those rows have been pruned.
+                (EventLogModel.subcommand.in_(['compact', '--info']))
+                & (EventLogModel.returncode.in_(SUCCESS_RETURNCODES))
                 & (EventLogModel.start_time > compaction_cutoff)
                 & (EventLogModel.repo_url == profile.repo.url)
             )
@@ -194,12 +220,50 @@ class SchedulerExecution:
         ):
             msg = BorgCompactJob.prepare(profile)
             if msg['ok']:
-                job = BorgCompactJob(msg['cmd'], msg, profile.repo.id)
-                self.scheduler.app.jobs_manager.add_job(job)
+                jobs.append(BorgCompactJob(msg['cmd'], msg, profile.repo.id))
 
-        logger.info('Finished background task for profile %s', profile.name)
-        notifier.deliver(
-            self.scheduler.tr('Vorta Backup'),
-            self.scheduler.tr('Post Backup Tasks successful for %s' % profile.name),
-            level='info',
-        )
+        if not jobs:
+            self._notify_post_backup_tasks_done(profile.name, failed=False)
+            return
+
+        # Notify once all queued jobs have finished, not when they are queued.
+        # Start a fresh count: jobs of an earlier batch that were cancelled from the queue never report back.
+        self._post_backup_pending[profile.id] = len(jobs)
+        self._post_backup_failed.pop(profile.id, None)
+        for job in jobs:
+            job.result.connect(self.scheduler.post_backup_task_finished)
+            self.scheduler.app.jobs_manager.add_job(job)
+
+    def post_backup_task_finished(self, result: dict[str, Any]) -> None:
+        profile_id = result['params']['profile_id']
+        if profile_id not in self._post_backup_pending:
+            return
+
+        cmd = result.get('cmd') or []
+        subcommand = cmd[1] if len(cmd) > 1 else None
+        if not run_succeeded(subcommand, result['returncode']):
+            self._post_backup_failed[profile_id] = True
+
+        self._post_backup_pending[profile_id] -= 1
+        if self._post_backup_pending[profile_id] > 0:
+            return
+
+        del self._post_backup_pending[profile_id]
+        failed = self._post_backup_failed.pop(profile_id, False)
+        self._notify_post_backup_tasks_done(result['params']['profile_name'], failed)
+
+    def _notify_post_backup_tasks_done(self, profile_name: str, failed: bool) -> None:
+        logger.info('Finished background task for profile %s', profile_name)
+        notifier = VortaNotifications.pick()
+        if failed:
+            notifier.deliver(
+                self.tr('Vorta Backup'),
+                self.tr('Post Backup Tasks failed for %s') % profile_name,
+                level='error',
+            )
+        else:
+            notifier.deliver(
+                self.tr('Vorta Backup'),
+                self.tr('Post Backup Tasks successful for %s') % profile_name,
+                level='info',
+            )

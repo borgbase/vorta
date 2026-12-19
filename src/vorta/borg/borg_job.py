@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 import json
 import logging
 import os
@@ -7,21 +9,25 @@ import shutil
 import signal
 import sys
 import time
+import traceback
 from collections import namedtuple
 from datetime import datetime as dt
 from subprocess import PIPE, Popen, TimeoutExpired
 from threading import Lock
+from typing import TYPE_CHECKING, Optional
 
 from PyQt6 import QtCore
 from PyQt6.QtCore import QT_TRANSLATE_NOOP
 from PyQt6.QtWidgets import QApplication
 
-from vorta import application
-from vorta.borg.jobs_manager import JobInterface
+if TYPE_CHECKING:
+    from vorta import application
+from vorta.borg.jobs_manager import JobInterface, report_exception_to_main_thread
 from vorta.i18n import translate
+from vorta.inhibitor.abc import Inhibitor
 from vorta.keyring.abc import VortaKeyring
 from vorta.keyring.db import VortaDBKeyring
-from vorta.store.models import EventLogModel, db_lock
+from vorta.store.models import EventLogModel, RepoModel, db_lock
 from vorta.utils import borg_compat, pretty_bytes
 
 keyring_lock = Lock()
@@ -29,6 +35,41 @@ logger = logging.getLogger(__name__)
 
 FakeRepo = namedtuple('Repo', ['url', 'name', 'id', 'extra_borg_arguments', 'encryption'])
 FakeProfile = namedtuple('FakeProfile', ['id', 'repo', 'name', 'ssh_key'])
+
+TRACEBACK_HEADER = 'Traceback (most recent call last):'
+
+# Return code reported when a job raised in Vorta. Same as Borg's error code; results
+# from such a job also carry an `exception` key.
+JOB_EXCEPTION_RETURNCODE = 2
+
+
+def invalidate_repo_stats(repo_id: int) -> None:
+    """Mark cached statistics unknown after a potentially partial repository change."""
+    repo = RepoModel.get(id=repo_id)
+    repo.total_size = None
+    repo.unique_csize = None
+    repo.unique_size = None
+    repo.total_unique_chunks = None
+    repo.save()
+
+
+def summarize_traceback(message: str) -> str:
+    """
+    Borg logs unexpected errors as a full Python traceback, followed by system info.
+    Return only the line with the exception, e.g. `PermissionError: [Errno 13] Permission denied: '/repo'`,
+    so it can be shown to the user. Other messages are returned unchanged.
+    """
+    if not message.startswith(TRACEBACK_HEADER):
+        return message
+
+    # With chained exceptions, the last traceback has the exception that was raised in the end.
+    last_traceback = message.rsplit(TRACEBACK_HEADER, 1)[1]
+    for line in last_traceback.splitlines():
+        # The lines of the stack frames are indented, the exception line is not.
+        if line.strip() and not line[0].isspace():
+            return line
+    return message
+
 
 """
 All methods in this class must be thread safe. Particularly,
@@ -48,6 +89,12 @@ class BorgJob(JobInterface):
     updated = QtCore.pyqtSignal(str)
     result = QtCore.pyqtSignal(dict)
     keyring = None  # Store keyring to minimize imports
+    should_inhibit = False
+    emits_backup_finished = False  # True for job types that emit app.backup_finished_event
+
+    # Per-run state, reset in run(). Class defaults keep the helpers safe without run().
+    _result_emitted = False
+    _backup_finished_emitted = False
 
     def __init__(self, cmd, params, site="default"):
         """
@@ -98,9 +145,10 @@ class BorgJob(JobInterface):
             env.pop('BORG_PASSPHRASE', None)  # Unset passphrase
 
         ssh_key = params.get('ssh_key')
-        if ssh_key is not None:
+        if ssh_key:
             ssh_key_path = os.path.expanduser(f'~/.ssh/{ssh_key}')
-            env['BORG_RSH'] += f' -i {ssh_key_path}'
+            # Without IdentitiesOnly, SSH tries every key in the agent before this one (#2331).
+            env['BORG_RSH'] += f' -i {shlex.quote(ssh_key_path)} -o IdentitiesOnly=yes'
 
         self.env = env
         self.cmd = cmd
@@ -156,15 +204,18 @@ class BorgJob(JobInterface):
         with keyring_lock:
             cls.keyring = VortaKeyring.get_keyring()
             logger.debug("Using %s keyring to store passwords.", cls.keyring.__class__.__name__)
-            ret['password'] = cls.keyring.get_password('vorta-repo', profile.repo.url)
-
-            # Check if keyring is locked
-            if profile.repo.encryption != 'none' and not cls.keyring.is_unlocked:
+            encrypted = profile.repo.encryption != 'none'
+            if encrypted and not cls.keyring.try_unlock():
                 ret['message'] = QT_TRANSLATE_NOOP(
                     'messages',
                     'Please unlock your system password manager or disable it under Settings',
                 )
                 return ret
+            # Unencrypted repos don't need a passphrase, so don't prompt to read one.
+            if encrypted or cls.keyring.is_unlocked:
+                ret['password'] = cls.keyring.get_password('vorta-repo', profile.repo.url)
+            else:
+                ret['password'] = None
 
             # Try to fall back to DB Keyring, if we use the system keychain.
             if ret['password'] is None and cls.keyring.is_system:
@@ -229,6 +280,113 @@ class BorgJob(JobInterface):
         return None
 
     def run(self):
+        self._result_emitted = False
+        self._backup_finished_emitted = False
+        self._process_result_entered = False
+        self._finished_event_entered = False
+        self._log_entry = None
+        self._log_entry_final_saved = False
+        self._error_messages = []
+        self.process = None
+        try:
+            with self.get_inhibitor():
+                self._run()
+        except Exception as exc:
+            # Handled here, outside _run's `with db_lock:`, because db_lock is not reentrant.
+            self._finish_after_exception(exc)
+        finally:
+            self._close_cleanup_files()
+
+    def _close_cleanup_files(self):
+        for tmpfile in self.cleanup_files:
+            try:
+                tmpfile.close()
+            except Exception:
+                logger.exception('Could not close temporary file of %s', type(self).__name__)
+
+    def _finish_after_exception(self, exc):
+        """
+        Finish a job that raised, so the UI, scheduler and event log see it end.
+
+        Slow steps run before the result is emitted: the main window only re-enables its
+        buttons if the worker is no longer running when it handles the result.
+        """
+        job_name = type(self).__name__
+        logger.error('%s raised an unexpected exception', job_name, exc_info=exc)
+        tb_text = ''.join(traceback.format_exception(exc))
+        try:
+            # First line only: some messages, like peewee's DoesNotExist, carry the SQL on further lines.
+            summary = f'{type(exc).__name__}: {exc}'.splitlines()[0]
+        except Exception:
+            summary = type(exc).__name__
+
+        try:
+            process = self.process
+            if process is not None and process.poll() is None:
+                self.cancel()
+                try:
+                    process.wait(timeout=5)
+                except TimeoutExpired:
+                    logger.warning('Borg process of %s did not exit after cancel', job_name)
+        except Exception:
+            logger.exception('Could not stop the Borg process of %s', job_name)
+
+        log_entry = self._log_entry
+        if log_entry is not None and not self._log_entry_final_saved:
+            try:
+                log_entry.returncode = JOB_EXCEPTION_RETURNCODE
+                log_entry.end_time = dt.now()
+                log_entry.repo_url = self.params.get('repo_url')
+                with db_lock:
+                    log_entry.save()
+            except Exception:
+                logger.exception('Could not save the event log entry of %s', job_name)
+
+        self._close_cleanup_files()
+
+        fail_result = {
+            'params': self.params,
+            'cmd': self.cmd,
+            'returncode': JOB_EXCEPTION_RETURNCODE,
+            'errors': [*self._error_messages, (logging.CRITICAL, summary)],
+            'data': {},
+            'log_entry_id': log_entry.id if log_entry is not None else None,
+            'exception': summary,
+        }
+
+        # Failed prune/delete jobs must still invalidate stats, but never retry a result handler that raised.
+        if not self._process_result_entered:
+            self._process_result_entered = True
+            try:
+                with db_lock:
+                    self.process_result(fail_result)
+            except Exception:
+                logger.exception('process_result of %s raised while handling an exception', job_name)
+
+        if not self._finished_event_entered:
+            self._finished_event_entered = True
+            try:
+                self.finished_event(fail_result)
+            except Exception:
+                logger.exception('finished_event of %s raised while handling an exception', job_name)
+
+        # Some finished_event implementations post success-sounding text, so say it failed last.
+        try:
+            profile_name = self.params.get('profile_name')
+            prefix = f'[{profile_name}] ' if profile_name else ''
+            self.app.backup_progress_event.emit(prefix + self.tr('Task failed: {}').format(summary))
+        except Exception:
+            logger.exception('Could not report the failure of %s', job_name)
+
+        for emit in (self._emit_backup_finished, self._emit_result):
+            try:
+                emit(fail_result)
+            except Exception:
+                logger.exception('Could not emit the failure result of %s', job_name)
+
+        report_exception_to_main_thread(tb_text)
+
+    def _run(self):
         self.started_event()
         with db_lock:
             log_entry = EventLogModel(
@@ -237,6 +395,7 @@ class BorgJob(JobInterface):
                 profile=self.params.get('profile_id', None),
             )
             log_entry.save()
+            self._log_entry = log_entry
 
             # logs: put cmd arguments with special strings in quotation marks
             quote_strings = [' ', '*', '?', 're:']
@@ -259,6 +418,7 @@ class BorgJob(JobInterface):
             start_new_session=True,
         )
         error_messages = []  # List of error messages included in the result
+        self._error_messages = error_messages
 
         self.process = p
 
@@ -285,6 +445,7 @@ class BorgJob(JobInterface):
                         parsed = json.loads(line)
 
                         if parsed['type'] == 'log_message':
+                            message = summarize_traceback(parsed['message'])
                             context = {
                                 'msgid': parsed.get('msgid'),
                                 'message': parsed.get('message', ''),
@@ -293,14 +454,14 @@ class BorgJob(JobInterface):
                                 'cmd': self.params['cmd'][1],
                             }
                             self.app.backup_log_event.emit(
-                                f'[{self.params["profile_name"]}] {parsed["levelname"]}: {parsed["message"]}', context
+                                f'[{self.params["profile_name"]}] {parsed["levelname"]}: {message}', context
                             )
                             level_int = getattr(logging, parsed["levelname"])
                             logger.log(level_int, parsed["message"])
 
                             if level_int >= logging.WARNING:
                                 # Append log to list of error messages
-                                error_messages.append((level_int, parsed["message"]))
+                                error_messages.append((level_int, message))
 
                         elif parsed['type'] == 'file_status':
                             self.app.backup_log_event.emit(
@@ -312,7 +473,7 @@ class BorgJob(JobInterface):
                             msg = (
                                 f"{translate('BorgJob', 'Files')}: {parsed['nfiles']}, "
                                 f"{translate('BorgJob', 'Original')}: {pretty_bytes(parsed['original_size'])}, "
-                                # f"{translate('BorgJob','Compressed')}: {pretty_bytes(parsed['compressed_size'])}, "
+                                # f"{translate('BorgJob','Compressed')}: {pretty_bytes(parsed['compressed_size'])}, " # noqa: E501
                                 f"{translate('BorgJob', 'Deduplicated')}: {pretty_bytes(parsed.get('deduplicated_size', 0))}"  # noqa: E501
                             )
                             self.app.backup_progress_event.emit(f"[{self.params['profile_name']}] {msg}")
@@ -347,11 +508,12 @@ class BorgJob(JobInterface):
 
         with db_lock:
             log_entry.save()
+            self._log_entry_final_saved = True
+            self._process_result_entered = True
             self.process_result(result)
 
+        self._finished_event_entered = True
         self.finished_event(result)
-        for tmpfile in self.cleanup_files:
-            tmpfile.close()
 
     def process_result(self, result):
         pass
@@ -360,4 +522,24 @@ class BorgJob(JobInterface):
         self.updated.emit(self.tr('Task started'))
 
     def finished_event(self, result):
+        self._emit_result(result)
+
+    def _emit_backup_finished(self, result):
+        if not self.emits_backup_finished or self._backup_finished_emitted:
+            return
+        self._backup_finished_emitted = True
+        self.app.backup_finished_event.emit(result)
+
+    def _emit_result(self, result):
+        if self._result_emitted:
+            return
+        self._result_emitted = True
         self.result.emit(result)
+
+    def get_inhibitor(self) -> Inhibitor:
+        if self.should_inhibit:
+            logger.debug("job will inhibit")
+            return Inhibitor.get_inhibitor(f"borg {self.cmd[1]}")
+        else:
+            logger.debug("job will not inhibit")
+            return Inhibitor.get_noop_inhibitor()

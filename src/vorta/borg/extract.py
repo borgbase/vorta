@@ -8,8 +8,37 @@ from vorta.views.partials.treemodel import FileSystemItem, path_to_str
 
 from .borg_job import BorgJob
 
+_FNMATCH_ESCAPES = {'*': '[*]', '?': '[?]', '[': '[[]'}
+
+
+def _include_pattern(path: str) -> str:
+    """Return a pattern file line that includes `path`.
+
+    Borg reads pattern files line by line and strips surrounding whitespace, with no
+    escape mechanism. Paths containing line breaks or leading/trailing whitespace are
+    therefore expressed as `fm:` patterns with those characters replaced by `?`.
+    """
+    if '\n' not in path and '\r' not in path and path == path.strip():
+        return '+ ' + path
+
+    stripped = path.lstrip()
+    lead = len(path) - len(stripped)
+    stripped = stripped.rstrip()
+    trail = len(path) - lead - len(stripped)
+
+    chars = []
+    for i, c in enumerate(path):
+        if c in '\n\r' or i < lead or i >= len(path) - trail:
+            chars.append('?')
+        else:
+            chars.append(_FNMATCH_ESCAPES.get(c, c))
+    return '+ fm:' + ''.join(chars)
+
 
 class BorgExtractJob(BorgJob):
+    emits_backup_finished = True
+    should_inhibit = True
+
     def started_event(self):
         self.app.backup_started_event.emit()
         self.app.backup_progress_event.emit(
@@ -17,8 +46,8 @@ class BorgExtractJob(BorgJob):
         )
 
     def finished_event(self, result):
-        self.app.backup_finished_event.emit(result)
-        self.result.emit(result)
+        self._emit_backup_finished(result)
+        self._emit_result(result)
         self.app.backup_progress_event.emit(
             f"[{self.params['profile_name']}] {self.tr('Restored files from archive.')}"
         )
@@ -32,10 +61,7 @@ class BorgExtractJob(BorgJob):
             ret['ok'] = False  # Set back to false, so we can do our own checks here.
 
         cmd = ['borg', 'extract', '--list', '--info', '--log-json']
-        if borg_compat.check('V2'):
-            cmd += ['-r', profile.repo.url, archive_name]
-        else:
-            cmd.append(f'{profile.repo.url}::{archive_name}')
+        cmd += borg_compat.repo_args(profile.repo.url, archive_name)
 
         # process selected items
         # all items will be excluded beside the one actively selected in the
@@ -55,7 +81,7 @@ class BorgExtractJob(BorgJob):
 
                 item: FileSystemItem[FileData] = new_index.internalPointer()
                 if item.data.checkstate == Qt.CheckState.Checked:
-                    pattern_file.write("+ " + path_to_str(item.path) + "\n")
+                    pattern_file.write(_include_pattern(path_to_str(item.path)) + "\n")
 
         pattern_file.write("- fm:*\n")
         pattern_file.flush()
@@ -67,6 +93,3 @@ class BorgExtractJob(BorgJob):
         ret['cwd'] = destination_folder
 
         return ret
-
-    def process_result(self, result: dict):
-        pass
