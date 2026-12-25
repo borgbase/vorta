@@ -6,6 +6,23 @@
     <description>Latest updates for the app.</description>
     <language>en</language>
     <item>
+      <title>v0.12.3</title>
+      <description><![CDATA[<p>Bugfix release focused on SSH key handling, sleep blocking and small UI improvements.</p>
+<ul>
+<li>Use only the selected SSH key, not every key in the agent, and support key paths with spaces (#2643)</li>
+<li>Inhibit sleep during check, compact and extract jobs</li>
+<li>Add Delete shortcuts to the profile and source lists</li>
+<li>Keep profile action buttons pinned to the bottom of the sidebar</li>
+<li>Revise translations across all 12 locales</li>
+</ul>
+<p><strong>Note:</strong> If a repository stops connecting after the update, check which SSH key is selected for it. Vorta no longer falls back to other keys in your SSH agent when a key is selected.</p>]]></description>
+      <pubDate>2026-12-25T12:07:38Z</pubDate>
+      <sparkle:version>0.12.3</sparkle:version>
+      <sparkle:minimumSystemVersion>14.4</sparkle:minimumSystemVersion>
+      <sparkle:fullReleaseNotesLink>https://github.com/borgbase/vorta/releases/tag/v0.12.3</sparkle:fullReleaseNotesLink>
+      <enclosure url="https://github.com/borgbase/vorta/releases/download/v0.12.3/Vorta-v0.12.3-arm.dmg" length="46051933" type="application/x-apple-diskimage"/>
+    </item>
+    <item>
       <title>v0.12.2</title>
       <description><![CDATA[<p>Bugfix release focused on scheduler stability, Borg 2 compatibility, profile import and job handling.</p>
 <h2>Scheduler</h2>
@@ -912,42 +929,6 @@ not be available everywhere:</p>
       <sparkle:minimumSystemVersion>10.14</sparkle:minimumSystemVersion>
       <sparkle:fullReleaseNotesLink>https://github.com/borgbase/vorta/releases/tag/v0.8.5</sparkle:fullReleaseNotesLink>
       <enclosure url="https://github.com/borgbase/vorta/releases/download/v0.8.5/vorta-0.8.5.dmg" length="46957306" type="application/octet-stream"/>
-    </item>
-    <item>
-      <title>v0.8.4</title>
-      <description><![CDATA[<p>This version brings an updated interface and scheduler, contributed by @real-yfprojects as
-well as many other improvements. Thanks to everyone who contributed!</p>
-<p><img alt="" src="https://files.qmax.us/vorta/screencast-8-small.gif"></p>
-<p>Major changes:</p>
-<ul>
-<li>Improve UX and HIG-conformity. By @real-yfprojects (#1176)</li>
-<li>Rewrite scheduler logic. By @real-yfprojects (#1204) </li>
-</ul>
-<p>Other improvements:</p>
-<ul>
-<li>Change default returncode for log. By @real-yfprojects (#1193)</li>
-<li>Update next backup time label. By @real-yfprojects (#1180)</li>
-<li>Support new borg compact command (#1205)</li>
-<li>Change keyring label to improve UX on Gnome. By @real-yfprojects (#1181)</li>
-<li>Add missing translate strings. By @delfino-nunez (#1229)</li>
-<li>Fix setting a timer value too large for C++ int. (#1230)</li>
-<li>Add missing translation marking. By @delfino-nunez (#1240)</li>
-<li>Use accept-new for host keys. By @delfino-nunez (#1238)</li>
-<li>Properly set dialog titles. By @delfino-nunez (#1246)</li>
-<li>Use fnmatch for exclude patterns. By @real-yfprojects (#1253)</li>
-<li>Add a button to mount full repository. By @real-yfprojects (#1257)</li>
-<li>Clarify enable_background_question label. By @real-yfprojects (#1262)</li>
-<li>Improve SecretStorage locking behavior. By @Aeysol (#1255)</li>
-<li>Set repo stats to N/A after delete or prune. By @real-yfprojects (#1251)</li>
-<li>Improve keyring logging. By @real-yfprojects (#1263) </li>
-<li>Better diff selection without extra dialog. By @real-yfprojects (#1235)</li>
-<li>Add support for special file types in borg diff output. By @real-yfprojects (#1265)</li>
-</ul>]]></description>
-      <pubDate>2022-05-06T12:39:57Z</pubDate>
-      <sparkle:version>0.8.4</sparkle:version>
-      <sparkle:minimumSystemVersion>10.14</sparkle:minimumSystemVersion>
-      <sparkle:fullReleaseNotesLink>https://github.com/borgbase/vorta/releases/tag/v0.8.4</sparkle:fullReleaseNotesLink>
-      <enclosure url="https://github.com/borgbase/vorta/releases/download/v0.8.4/vorta-0.8.4.dmg" length="47039883" type="application/octet-stream"/>
     </item>
   </channel>
 </rss>
