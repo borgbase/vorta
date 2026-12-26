@@ -294,16 +294,20 @@ def parse_diff_json(diffs: List[dict], model: 'DiffTree'):
             elif change['type'] == 'ctime':
                 # ctime change can occur along with previous changes
                 change_type = ChangeType.MODIFIED
+                old_ctime = change['old_ctime'] if 'old_ctime' in change else change['item1']
+                new_ctime = change['new_ctime'] if 'new_ctime' in change else change['item2']
                 ctime_change = (
-                    QDateTime.fromString(change['old_ctime'], Qt.DateFormat.ISODateWithMs),
-                    QDateTime.fromString(change['new_ctime'], Qt.DateFormat.ISODateWithMs),
+                    QDateTime.fromString(old_ctime, Qt.DateFormat.ISODateWithMs),
+                    QDateTime.fromString(new_ctime, Qt.DateFormat.ISODateWithMs),
                 )
             elif change['type'] == 'mtime':
                 # mtime change can occur along with previous changes
                 change_type = ChangeType.MODIFIED
+                old_mtime = change['old_mtime'] if 'old_mtime' in change else change['item1']
+                new_mtime = change['new_mtime'] if 'new_mtime' in change else change['item2']
                 mtime_change = (
-                    QDateTime.fromString(change['old_mtime'], Qt.DateFormat.ISODateWithMs),
-                    QDateTime.fromString(change['new_mtime'], Qt.DateFormat.ISODateWithMs),
+                    QDateTime.fromString(old_mtime, Qt.DateFormat.ISODateWithMs),
+                    QDateTime.fromString(new_mtime, Qt.DateFormat.ISODateWithMs),
                 )
 
             else:
