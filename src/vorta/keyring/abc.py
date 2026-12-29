@@ -49,6 +49,23 @@ class VortaKeyring:
         """
         raise NotImplementedError
 
+    def get_password_with_fallback(self, service, repo_url):
+        """Read from this keyring, then from the DB if this is a system keyring."""
+        from .db import VortaDBKeyring  # imported here to avoid a circular import
+
+        password = self.get_password(service, repo_url)
+
+        if password is None and self.is_system:
+            logger.debug('Password not found in primary keyring. Falling back to VortaDBKeyring.')
+            password = VortaDBKeyring().get_password(service, repo_url)
+            if password is not None:
+                logger.warning(
+                    'Found password in database, but secure storage was available. '
+                    'Consider re-adding the repo to use it.'
+                )
+
+        return password
+
     def get_password(self, service, repo_url):
         """
         Retrieve a password from the underlying store. Return None if not found.

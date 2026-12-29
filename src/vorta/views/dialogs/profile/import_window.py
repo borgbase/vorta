@@ -33,7 +33,7 @@ class ImportWindow(ImportWindowUI, ImportWindowBase):
             self.repoPassword.setToolTip(self.tr('Enter passphrase (already loaded from the export file)'))
         elif profile_export.repo_url:
             keyring = VortaKeyring.get_keyring()
-            repo_password = keyring.get_password('vorta-repo', profile_export.repo_url)
+            repo_password = keyring.get_password_with_fallback('vorta-repo', profile_export.repo_url)
             if repo_password:
                 self.repoPassword.setText(repo_password)
                 self.repoPassword.setDisabled(True)

@@ -123,7 +123,7 @@ class RepoWindow(AddRepoBase, AddRepoUI):
         if not (re.match(r'.+:.+', url) or os.path.isabs(url)):
             return None
         keyring = VortaKeyring.get_keyring()
-        return keyring.get_password('vorta-repo', url) if keyring.is_unlocked else None
+        return keyring.get_password_with_fallback('vorta-repo', url) if keyring.is_unlocked else None
 
     @property
     def values(self):

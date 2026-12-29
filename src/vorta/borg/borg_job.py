@@ -213,21 +213,11 @@ class BorgJob(JobInterface):
                 return ret
             # Unencrypted repos don't need a passphrase, so don't prompt to read one.
             if encrypted or cls.keyring.is_unlocked:
-                ret['password'] = cls.keyring.get_password('vorta-repo', profile.repo.url)
+                ret['password'] = cls.keyring.get_password_with_fallback('vorta-repo', profile.repo.url)
             else:
                 ret['password'] = None
-
-            # Try to fall back to DB Keyring, if we use the system keychain.
-            if ret['password'] is None and cls.keyring.is_system:
-                logger.debug('Password not found in primary keyring. Falling back to VortaDBKeyring.')
-                ret['password'] = VortaDBKeyring().get_password('vorta-repo', profile.repo.url)
-
-                # Give warning and continue if password is found there.
-                if ret['password'] is not None:
-                    logger.warning(
-                        'Found password in database, but secure storage was available. '
-                        'Consider re-adding the repo to use it.'
-                    )
+                if cls.keyring.is_system:
+                    ret['password'] = VortaDBKeyring().get_password('vorta-repo', profile.repo.url)
 
         # Password is required for encryption, cannot continue
         if ret['password'] is None and not isinstance(profile.repo, FakeRepo) and profile.repo.encryption != 'none':
