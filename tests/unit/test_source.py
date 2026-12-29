@@ -6,8 +6,8 @@ import pytest
 from PyQt6 import QtCore
 from PyQt6.QtGui import QKeySequence, QShortcut
 from PyQt6.QtWidgets import QLineEdit, QMessageBox
-from test_constants import TEST_SOURCE_DIR, TEST_TEMP_DIR
 
+from tests.unit.test_constants import TEST_SOURCE_DIR, TEST_TEMP_DIR
 from vorta.store.models import BackupProfileModel, SourceFileModel
 from vorta.utils import FilePathInfoAsync
 from vorta.views.partials.source_files_table_model import SourceFilesModel

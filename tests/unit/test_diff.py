@@ -3,11 +3,11 @@ from pathlib import PurePath
 import pytest
 from PyQt6.QtCore import QDateTime, QItemSelectionModel, QModelIndex, Qt
 from PyQt6.QtWidgets import QMenu
-from test_treemodel import check_model, check_parents
 
 import vorta.borg
 import vorta.utils
 import vorta.views.archive_tab
+from tests.unit.test_treemodel import check_model, check_parents
 from vorta.store.models import ArchiveModel
 from vorta.views.dialogs.archive.diff_result import (
     ChangeType,

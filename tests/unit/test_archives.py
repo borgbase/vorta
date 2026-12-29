@@ -5,11 +5,11 @@ import psutil
 import pytest
 from PyQt6 import QtCore
 from PyQt6.QtWidgets import QMenu
-from test_constants import TEST_TEMP_DIR
 
 import vorta.borg
 import vorta.utils
 import vorta.views.archive_tab
+from tests.unit.test_constants import TEST_TEMP_DIR
 from vorta.store.models import ArchiveModel, BackupProfileModel, EventLogModel
 from vorta.views.partials.archive_table_model import ArchiveTableModel
 

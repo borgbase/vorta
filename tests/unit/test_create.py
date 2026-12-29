@@ -1,6 +1,6 @@
 import pytest
-from test_constants import TEST_SOURCE_DIR
 
+from tests.unit.test_constants import TEST_SOURCE_DIR
 from vorta.borg.create import BorgCreateJob
 from vorta.store.models import BackupProfileModel, SourceFileModel
 

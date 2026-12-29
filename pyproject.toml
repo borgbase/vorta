@@ -107,7 +107,6 @@ quote-style = "preserve"
 [tool.pytest.ini_options]
 addopts = "-vs"
 testpaths = ["tests"]
-pythonpath = ["tests/unit"]
 qt_default_raising = true
 # Dump all thread stacks when a test hangs, e.g. on D-Bus in CI.
 faulthandler_timeout = 300

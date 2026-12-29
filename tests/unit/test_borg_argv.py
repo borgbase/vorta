@@ -6,10 +6,10 @@ import shlex
 
 import pytest
 from PyQt6 import QtCore
-from test_constants import TEST_SOURCE_DIR
 
 import vorta.borg.borg_job
 import vorta.utils
+from tests.unit.test_constants import TEST_SOURCE_DIR
 from vorta.borg.break_lock import BorgBreakJob
 from vorta.borg.change_passphrase import BorgChangePassJob
 from vorta.borg.check import BorgCheckJob

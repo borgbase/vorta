@@ -5,12 +5,12 @@ from datetime import datetime as dt
 
 import pytest
 from peewee import SqliteDatabase
-from test_constants import TEST_SOURCE_DIR, TEST_TEMP_DIR
 
 import vorta
 import vorta.application
 import vorta.borg.borg_job
 import vorta.borg.jobs_manager
+from tests.unit.test_constants import TEST_SOURCE_DIR, TEST_TEMP_DIR
 from vorta.store.models import (
     ArchiveModel,
     BackupProfileModel,
