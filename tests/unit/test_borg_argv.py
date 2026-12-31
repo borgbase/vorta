@@ -264,11 +264,20 @@ def test_check_selected_archive_view_borg1(qapp, qtbot, mocker, borg_json_output
         ),
         (['borg', '--log-json', 'mount', URL, '/mnt/repo'], ({}, ['/mnt/repo'])),
         (['borg', '--log-json', 'mount', 'other@host:repo::a1', '/mnt/a'], ({}, [])),
+        (['borg', '--log-json', 'mount', f'{URL}2', '/mnt/repo2'], ({}, [])),
+        (['borg', '--log-json', 'mount', f'{URL}2::a1', '/mnt/a'], ({}, [])),
+        (['borg', '--log-json', 'mount', f'{URL}-old::a1', '/mnt/a'], ({}, [])),
+        (['borg', '--log-json', 'mount', f'{URL}/sub', '/mnt/sub'], ({}, [])),
         (['borg', 'mount', '--log-json', f'{URL}::a1', '/mnt/a'], ({'a1': '/mnt/a'}, [])),
+        (['borg', 'mount', '--log-json', URL], ({}, [])),
     ],
 )
 def test_extract_mount_points_v1(cmdline, expected):
     assert extract_mount_points_v1(FakeProc(cmdline), URL) == expected
+
+
+def test_extract_mount_points_v1_empty_repo_url():
+    assert extract_mount_points_v1(FakeProc(['borg', 'mount', URL, '/mnt/repo']), '') == ({}, [])
 
 
 HELPER_URL = 'ssh://u@h/./repo'

@@ -540,17 +540,18 @@ def extract_mount_points_v2(proc, repo_url):
 def extract_mount_points_v1(proc, repo_url):
     mount_points = {}
     repo_mounts = []
+    if not repo_url:
+        return mount_points, repo_mounts
 
-    for idx, parameter in enumerate(proc.cmdline()):
-        if parameter.startswith(repo_url):
-            if len(proc.cmdline()) > idx + 1:
-                mount_point = proc.cmdline()[idx + 1]
-
-                if parameter[len(repo_url) :].startswith('::'):
-                    archive_name = parameter[len(repo_url) + 2 :]
-                    mount_points[archive_name] = mount_point
-                else:
-                    repo_mounts.append(mount_point)
+    cmdline = proc.cmdline()
+    for idx, parameter in enumerate(cmdline):
+        if len(cmdline) <= idx + 1:
+            break
+        if parameter == repo_url:
+            repo_mounts.append(cmdline[idx + 1])
+        elif parameter.startswith(f'{repo_url}::'):
+            archive_name = parameter[len(repo_url) + 2 :]
+            mount_points[archive_name] = cmdline[idx + 1]
 
     return mount_points, repo_mounts
 
