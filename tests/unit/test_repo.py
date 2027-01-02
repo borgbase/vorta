@@ -558,3 +558,26 @@ def test_password_autofill_existing_repo(qapp, qtbot):
     qtbot.keyClicks(window.repoURL, test_repo_url)
 
     assert window.passwordInput.get_password() == password
+
+
+def test_process_new_repo_missing_record(qapp, qtbot, caplog):
+    main = qapp.main_window
+    tab = main.repoTab
+    initial_repo = tab.profile().repo
+
+    with qtbot.assertNotEmitted(tab.repo_added):
+        tab.process_new_repo({'returncode': 0, 'params': {'repo_url': '/missing/repo/path'}})
+
+    assert tab.profile().repo == initial_repo
+    assert 'Repository not found in database after adding' in caplog.text
+
+
+def test_process_new_repo_by_repo_id(qapp, qtbot):
+    main = qapp.main_window
+    tab = main.repoTab
+    repo = RepoModel.create(url='test://by-id-repo', name='By ID Repo')
+
+    with qtbot.waitSignal(tab.repo_added, timeout=2000):
+        tab.process_new_repo({'returncode': 0, 'repo_id': repo.id, 'params': {'repo_url': 'unused://url'}})
+
+    assert tab.profile().repo_id == repo.id

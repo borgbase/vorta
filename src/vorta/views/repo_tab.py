@@ -1,3 +1,4 @@
+import logging
 import os
 from pathlib import PurePath
 
@@ -15,6 +16,8 @@ from vorta.views.dialogs.repo.ssh import SSHAddWindow
 
 from .base_tab import BaseTab
 from .utils import get_colored_icon
+
+logger = logging.getLogger(__name__)
 
 uifile = get_asset('UI/repo_tab.ui')
 RepoUI, RepoBase = uic.loadUiType(uifile)
@@ -290,9 +293,24 @@ class RepoTab(BaseTab, RepoBase, RepoUI):
         self.app.scheduler.set_timer_for_profile(profile.id)
         self.init_repo_stats()
 
-    def process_new_repo(self, result):
+    def process_new_repo(self, result: dict) -> None:
+        """Link a newly created or added repository to the current profile."""
         if result['returncode'] == 0:
-            new_repo = RepoModel.get(url=result['params']['repo_url'])
+            repo_id = result.get('repo_id')
+            repo_url = result.get('params', {}).get('repo_url')
+            new_repo = RepoModel.get_or_none(id=repo_id) if repo_id is not None else None
+            if new_repo is None and repo_url:
+                new_repo = RepoModel.get_or_none(url=repo_url)
+            if new_repo is None:
+                logger.warning('Repository not found in database after adding: %s', repo_url)
+                msg = QMessageBox()
+                msg.setStandardButtons(QMessageBox.StandardButton.Ok)
+                msg.setParent(self, QtCore.Qt.WindowType.Sheet)
+                msg.setWindowTitle(self.tr('Repository Not Found'))
+                msg.setText(self.tr('The repository could not be found in Vorta. Please try adding it again.'))
+                msg.show()
+                return
+
             self.save_profile_attr('repo', new_repo.id)
 
             self.set_repos()
