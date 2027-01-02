@@ -58,3 +58,4 @@ class BorgInitJob(BorgJob):
             if new_repo.encryption != 'none':
                 self.keyring.set_password("vorta-repo", new_repo.url, result['params']['password'])
             new_repo.save()
+            result['repo_id'] = new_repo.id

@@ -92,3 +92,4 @@ class BorgInfoRepoJob(BorgJob):
             new_repo.extra_borg_arguments = result['params']['extra_borg_arguments']
 
             new_repo.save()
+            result['repo_id'] = new_repo.id
